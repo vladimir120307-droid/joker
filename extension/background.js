@@ -31,37 +31,42 @@ async function doSync() {
     const matches = s[f].all ? ['<all_urls>'] : s[f].sites.flatMap(patternsFor);
     const cur = have.get(id);
     // уже зарегистрировано ровно так, как нужно — не трогаем (иначе на старте браузера образуется окно без защиты)
-    if (cur && matches.length && JSON.stringify([...cur.matches].sort()) === JSON.stringify([...matches].sort())) continue;
+    if (cur && cur.world === 'ISOLATED' && matches.length && JSON.stringify([...cur.matches].sort()) === JSON.stringify([...matches].sort())) continue;
     if (cur) await api.scripting.unregisterContentScripts({ ids: [id] });
     if (!matches.length) continue;
     await api.scripting.registerContentScripts([{
-      id, js: [`flag-${f}.js`], matches, allFrames: true, runAt: 'document_start', world: 'MAIN',
+      id, js: [`flag-${f}.js`], matches, allFrames: true, runAt: 'document_start', world: 'ISOLATED',
       persistAcrossSessions: true,
       ...(IS_FIREFOX ? { matchAboutBlank: true } : { matchOriginAsFallback: true }),
     }]);
   }
 }
 
-// Мгновенно применить режим во всех фреймах уже открытой вкладки
-async function applyLive(tabId, detail) {
+// Мгновенно применить режим во всех фреймах уже открытой вкладки (через bridge.js, страница этого не видит)
+async function applyLive(tabId, change) {
   try {
     await api.scripting.executeScript({
-      target: { tabId, allFrames: true }, world: 'MAIN',
-      func: (d) => { window.dispatchEvent(new CustomEvent('wnd:s', { detail: d })); },
-      args: [detail],
+      target: { tabId, allFrames: true },
+      func: (c) => { if (self.jkSet) self.jkSet(c); },
+      args: [change],
     });
   } catch (_) { /* служебные страницы браузера — туда внедряться нельзя */ }
   await showBadge(tabId);
 }
 
+// режимы главного фрейма вкладки (null — расширения там нет)
+async function tabState(tabId) {
+  const r = await api.scripting.executeScript({
+    target: { tabId },
+    func: () => (self.jkState ? { focus: !!self.jkState.focus, fullscreen: !!self.jkState.fullscreen } : null),
+  });
+  return (r && r[0] && r[0].result) || null;
+}
+
 async function showBadge(tabId) {
   try {
-    const r = await api.scripting.executeScript({
-      target: { tabId }, world: 'MAIN',
-      func: () => { const S = window[Symbol.for('wnd.s')]; return S ? { f: !!S.fullscreen, h: !!S.focus } : null; },
-    });
-    const v = r && r[0] && r[0].result;
-    await api.action.setBadgeText({ tabId, text: v ? (v.f ? 'F' : '') + (v.h ? 'H' : '') : '' });
+    const v = await tabState(tabId);
+    await api.action.setBadgeText({ tabId, text: v ? (v.fullscreen ? 'F' : '') + (v.focus ? 'H' : '') : '' });
     await api.action.setBadgeBackgroundColor({ tabId, color: '#1a73e8' });
   } catch (_) {}
 }
@@ -97,20 +102,13 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
 // Горячие клавиши: переключают режим на текущей вкладке (без запоминания для сайта)
 api.commands.onCommand.addListener(async (cmd) => {
-  const feature = cmd === 'toggle-fullscreen' ? 'fullscreen' : cmd === 'toggle-focus' ? 'focus' : null;
-  if (!feature) return;
   const [tab] = await api.tabs.query({ active: true, currentWindow: true });
   if (!tab) return;
-  let next = true;
-  try {
-    const r = await api.scripting.executeScript({
-      target: { tabId: tab.id }, world: 'MAIN',
-      func: (f) => { const S = window[Symbol.for('wnd.s')]; return S ? !S[f] : true; },
-      args: [feature],
-    });
-    next = !!(r && r[0] && r[0].result);
-  } catch (_) { return; }
-  await applyLive(tab.id, { [feature]: next });
+  const feature = cmd === 'toggle-fullscreen' ? 'fullscreen' : cmd === 'toggle-focus' ? 'focus' : null;
+  if (!feature) return;
+  let state;
+  try { state = await tabState(tab.id); } catch (_) { return; }
+  await applyLive(tab.id, { [feature]: state ? !state[feature] : true });
 });
 
 api.runtime.onInstalled.addListener(syncScripts);

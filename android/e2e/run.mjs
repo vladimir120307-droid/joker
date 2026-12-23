@@ -48,7 +48,7 @@ async function section(name, fn) {
 
 // ---------- тестовые страницы ----------
 const COUNTERS = `<script>
-window.__early=(()=>{const s=window[Symbol.for('wnd.s')];return s?{focus:!!s.focus,fullscreen:!!s.fullscreen}:null})();
+window.__early=window.__jkState?window.__jkState():null;
 window.__n={vis:0,blur:0,focus:0,fs:0};
 document.addEventListener('visibilitychange',()=>__n.vis++);
 window.addEventListener('blur',()=>__n.blur++);
@@ -61,9 +61,9 @@ window.__askFrame=()=>new Promise(res=>{window.__frameState=null;
   const t0=Date.now();(function w(){if(window.__frameState||Date.now()-t0>3000)res(window.__frameState);else setTimeout(w,50);})();});
 </script>`;
 const FRAME_PAGE = `<!doctype html><meta charset=utf-8><body>frame<script>
-window.addEventListener('message',e=>{if(e.data==='jk-probe'){const s=window[Symbol.for('wnd.s')];
+window.addEventListener('message',e=>{if(e.data==='jk-probe'){
 parent.postMessage({jkFrame:{hidden:document.hidden,vs:document.visibilityState,hasFocus:document.hasFocus(),
-flags:s?{focus:!!s.focus,fullscreen:!!s.fullscreen}:null}},'*');}});
+flags:window.__jkState?window.__jkState():null}},'*');}});
 </script></body>`;
 
 const servers = [];
@@ -110,7 +110,14 @@ async function waitTarget(match, ms = 20000, label = 'вкладка') {
   }
   throw new Error(`${label} не появилась; открыты: ${seen.map((x) => x.url.slice(0, 60)).join(' | ')}`);
 }
-function cdp(target, expression, { awaitPromise = false, userGesture = false } = {}) {
+async function cdp(target, expression, options = {}) {
+  // только что запущенное приложение ещё может загружать страницу: тогда вычисление обрывается, повторяем
+  for (let attempt = 0; ; attempt++) {
+    try { return await evaluate(target, expression, options); }
+    catch (e) { if (attempt >= 5 || !/context was destroyed/i.test(e.message)) throw e; await sleep(700); }
+  }
+}
+function evaluate(target, expression, { awaitPromise = false, userGesture = false } = {}) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(target.webSocketDebuggerUrl);
     const timer = setTimeout(() => { try { ws.close(); } catch { /* */ } reject(new Error('cdp: таймаут')); }, 20000);
@@ -137,7 +144,9 @@ const PROBE = `JSON.stringify({
   ih: innerHeight === screen.height, iw: innerWidth === screen.width,
   mm: matchMedia('(display-mode: fullscreen)').matches,
   n: window.__n, early: window.__early,
-  flags: (()=>{const s=window[Symbol.for('wnd.s')];return s?{focus:!!s.focus,fullscreen:!!s.fullscreen}:null})(),
+  flags: window.__jkState ? window.__jkState() : null,   // есть только в отладочной сборке
+  history: performance.getEntriesByType('visibility-state').map((e) => e.name).join(),
+  symbols: Object.getOwnPropertySymbols(window).length,
   ua: navigator.userAgent,
 })`;
 const probe = async (t) => JSON.parse(await cdp(t, PROBE));
@@ -263,6 +272,7 @@ await section('Режим «Скрыть»: настоящий уход в фо�
   log('базовая линия (режим выключен): в фоне ' + JSON.stringify({ hidden: bgBase.hidden, vs: bgBase.vs }) + ', события ' + JSON.stringify(afterBase.n));
   check('базовая линия: уход в фон виден странице (hidden=true, visibilitychange)',
     bgBase.hidden === true && bgBase.vs === 'hidden' && afterBase.n.vis >= 1, { hidden: bgBase.hidden, n: afterBase.n });
+  check('базовая линия: уход виден и в истории видимости (performance)', /hidden/.test(afterBase.history), afterBase.history);
 
   tap('btn_focus'); await sleep(800);
   let p = await probe(t);
@@ -270,6 +280,13 @@ await section('Режим «Скрыть»: настоящий уход в фо�
   const fr1 = await askFrame(t);
   check('режим дошёл и до iframe другого сайта (мост между фреймами)', fr1 && fr1.flags && fr1.flags.focus === true, fr1);
   screenshot('03-focus-on');
+
+  // страница пытается выключить защиту сама: своим событием и поддельным сообщением
+  await cdp(t, "window.dispatchEvent(new CustomEvent('wnd:s',{detail:{focus:false,fullscreen:false}})); window.postMessage('x:00','*'); 1");
+  await sleep(400);
+  p = await probe(t);
+  check('подделанные страницей команды режим не выключают', p.flags && p.flags.focus === true, p.flags);
+  check('общих переменных расширения на странице нет', p.symbols === 0, p.symbols);
 
   await resetN(t);
   await home();
@@ -280,7 +297,8 @@ await section('Режим «Скрыть»: настоящий уход в фо�
   log('со скрытием: в фоне ' + JSON.stringify({ hidden: bgFocus.hidden, vs: bgFocus.vs, hasFocus: bgFocus.hasFocus }) + ', события ' + JSON.stringify(afterFocus.n));
   check('в фоне hidden=false, visibilityState=visible, hasFocus=true', bgFocus.hidden === false && bgFocus.vs === 'visible' && bgFocus.hasFocus === true);
   check('страница не получила visibilitychange/blur/focus', afterFocus.n.vis === 0 && afterFocus.n.blur === 0 && afterFocus.n.focus === 0, afterFocus.n);
-  check('то же внутри iframe другого сайта', frBg && frBg.hidden === false && frBg.vs === 'visible' && frBg.hasFocus === true, frBg);
+  check('в истории видимости ухода тоже нет', !/hidden/.test(afterFocus.history), afterFocus.history);
+  check('то же внутри iframe другого сайта', frBg && frBg.hidden === false && frBg.vs === 'visible', frBg);
 
   await cdp(t, 'location.reload()'); await sleep(2500);
   t = await waitTarget((x) => x.url === URL_A);

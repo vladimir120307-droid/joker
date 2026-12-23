@@ -3,10 +3,12 @@ package app.joker.browser;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.graphics.Bitmap;
+import android.net.Uri;
 import android.util.Log;
 import android.webkit.CookieManager;
 import android.webkit.WebBackForwardList;
 import android.webkit.WebHistoryItem;
+import android.webkit.WebMessage;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -185,7 +187,10 @@ final class BrowserTab {
     /** Запасной путь для очень старых WebView без document-start скриптов (внедрение после начала загрузки). */
     void fallbackInject() {
         if (!documentStartSupported()) {
-            web.evaluateJavascript(JokerScripts.build(focusMode, fullscreenMode, nonce), null);
+            // здесь скрипт попадает в уже начавшуюся страницу, поэтому второй раз его не ставим
+            String mark = "window[Symbol.for('jk" + nonce + "')]";
+            web.evaluateJavascript("if(!" + mark + "){" + mark + "=1;"
+                    + JokerScripts.build(focusMode, fullscreenMode, nonce) + "}", null);
         }
     }
 
@@ -194,7 +199,8 @@ final class BrowserTab {
         focusMode = focus;
         fullscreenMode = fullscreen;
         installScript();
-        web.evaluateJavascript(JokerScripts.liveUpdate(focus, fullscreen), null);
+        // сообщением, а не выполнением скрипта: иначе страница могла бы перехватить команду и подделать её
+        web.postWebMessage(new WebMessage(JokerScripts.liveMessage(focus, fullscreen, nonce)), Uri.parse("*"));
     }
 
     /** Вкладка, открытая со страницы, наследует режимы той, откуда открыта (до начала загрузки). */

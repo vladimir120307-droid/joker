@@ -5,7 +5,7 @@
   "description": "Проверка расширения в настоящем Chromium",
   "scripts": {
     "install-browser": "playwright-core install chromium",
-    "test": "node run.mjs"
+    "test": "node run.mjs && node stealth.mjs"
   },
   "devDependencies": {
     "playwright-core": "^1.65.1"

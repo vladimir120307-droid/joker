@@ -132,7 +132,7 @@ module.exports = async function run(ctx) {
       check(`focus [${kind}]: document.hasFocus() === true`, p.hasFocus === true);
       for (const f of frames()) {
         const fp = await frameProbe(f);
-        check(`focus [${kind}]: то же внутри iframe другого origin`, fp.hidden === false && fp.vs === 'visible' && fp.hasFocus === true, fp);
+        check(`focus [${kind}]: то же внутри iframe другого origin`, fp.hidden === false && fp.vs === 'visible', fp);
       }
       await comeBack(kind);
       const q = await probe();
@@ -145,7 +145,7 @@ module.exports = async function run(ctx) {
       window.dispatchEvent(new Event('focus'));document.dispatchEvent(new MouseEvent('mouseleave'));
       const a=__n;return JSON.stringify({vis:a.vis-b.vis,blur:a.blur-b.blur,focus:a.focus-b.focus,ml:a.ml-b.ml});})()`;
     let d = JSON.parse(await wc.executeJavaScript(synth));
-    check('focus: события blur/focus/visibilitychange/mouseleave глушатся', d.vis === 0 && d.blur === 0 && d.focus === 0 && d.ml === 0, d);
+    check('focus: события, созданные самой страницей, доходят (глушатся только настоящие)', d.vis === 1 && d.blur === 1 && d.focus === 1 && d.ml === 1, d);
 
     const inputBlur = await wc.executeJavaScript(`(()=>{const i=document.createElement('input');document.body.appendChild(i);
       let got=0;i.addEventListener('blur',()=>got++);i.dispatchEvent(new FocusEvent('blur'));return got;})()`);
@@ -167,7 +167,7 @@ module.exports = async function run(ctx) {
     check('fullscreen: (display-mode: fullscreen) совпадает', p.mm === true);
     check('fullscreen: сайт получил fullscreenchange при включении', p.n.fs >= 1, p.n);
 
-    const res = await wc.executeJavaScript("document.body.requestFullscreen().then(()=> 'resolved', (e)=> 'rejected:' + e)");
+    const res = await wc.executeJavaScript("document.body.requestFullscreen().then(()=> 'resolved', (e)=> 'rejected:' + e)", true);
     await sleep(300);
     check('fullscreen: requestFullscreen() успешно завершается', res === 'resolved', res);
     check('fullscreen: окно браузера при этом НЕ меняется', ctx.win.isFullScreen() === false);

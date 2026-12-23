@@ -18,27 +18,21 @@ const header = `// ФАЙЛ СОЗДАЁТСЯ АВТОМАТИЧЕСКИ — н
 
 const glue = `
 // ---------- связка с главным процессом Electron: начальные флаги и живое обновление ----------
-(() => {
+// jkHost виден только внутри preload: ни странице, ни её скриптам.
+const jkHost = (set) => {
   const { ipcRenderer } = require('electron');
-  const K = Symbol.for('wnd.s');
   let f = { fullscreen: false, focus: false };
   try { f = ipcRenderer.sendSync('flags:get') || f; } catch (_) {}
-  const S = window[K] || Object.defineProperty(window, K, {
-    value: { focus: false, fullscreen: false }, configurable: true,
-  })[K];
-  S.focus = !!f.focus;
-  S.fullscreen = !!f.fullscreen;
-  ipcRenderer.on('flags:set', (_e, nf) => {
-    window.dispatchEvent(new CustomEvent('wnd:s', {
-      detail: { focus: !!nf.focus, fullscreen: !!nf.fullscreen },
-    }));
-  });
-})();
+  set(f.focus, f.fullscreen, false);
+  ipcRenderer.on('flags:set', (_e, nf) => set(nf.focus, nf.fullscreen, true));
+};
 
 // ---------- общая логика подмены (extension/core.js) ----------
 `;
 
-const out = header + glue + core;
+const MARK = '/*@host*/ null';
+if (!core.includes(MARK)) throw new Error('в core.js нет метки ' + MARK);
+const out = header + glue + core.replace(MARK, 'jkHost');
 
 if (process.argv.includes('--check')) {
   const cur = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : '';
