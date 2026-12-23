@@ -14,21 +14,35 @@ const FEATURES = ['fullscreen', 'focus'];
     if (/^https?:$/.test(u.protocol)) host = u.hostname.replace(/^www\./, '');
   } catch (_) {}
 
-  if (!api.downloads) $('shot').hidden = true;                    // Firefox для Android не даёт сохранять файлы
+  // ---------- скриншоты (экран и окна снимаются и на служебных страницах) ----------
+  // скриншоты только на компьютере: на телефоне их делает сама система
+  if ((await api.runtime.getPlatformInfo()).os === 'android' || !api.downloads) $('shots').hidden = true;
+  const say = (text) => { $('status').textContent = text; };
+  const { after } = await api.storage.local.get('after');
+  $('after').value = after || 'editor';
+  $('after').addEventListener('change', () => api.storage.local.set({ after: $('after').value }));
+
+  async function shoot(message) {
+    const r = await api.runtime.sendMessage(message);
+    if (r && r.saved) return say('Сохранено в «Загрузки»: ' + r.saved);
+    if (r && r.opened) return window.close();                      // дальше всё в окне снимка
+    if (!r || !r.copy) return say('Не получилось: ' + (r && r.error));
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': await (await fetch(r.copy)).blob() })]);
+      say('Скопировано в буфер. Вставить: Ctrl+V');
+    } catch (e) { say('Не получилось скопировать: ' + e.message); }
+  }
+  $('shot').addEventListener('click', () => shoot({ type: 'shot', windowId: tab.windowId, popup: true }));
+  $('shot-screen').addEventListener('click', () => shoot({ type: 'shot-screen' }));
 
   if (!host) {
     $('host').textContent = '';
-    $('status').textContent = 'На этой странице расширение не работает (служебная страница браузера).';
+    say('На этой странице режимы не работают (служебная страница браузера).');
     for (const f of FEATURES) $(f).disabled = true;
     $('shot').disabled = true;
     return;
   }
   $('host').textContent = host;
-
-  $('shot').addEventListener('click', async () => {
-    const r = await api.runtime.sendMessage({ type: 'shot', windowId: tab.windowId });
-    $('status').textContent = r && r.saved ? 'Сохранено в «Загрузки»: ' + r.saved : 'Не получилось: ' + (r && r.error);
-  });
 
   const paint = (modes) => {
     for (const f of FEATURES) {

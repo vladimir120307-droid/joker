@@ -1,0 +1,17 @@
+:root { color-scheme: light dark; --accent: #1a73e8; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; font: 13px/1.35 "Segoe UI", system-ui, sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
+button { font: inherit; font-weight: 600; padding: 7px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: Field; color: FieldText; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button:disabled { opacity: .45; cursor: default; }
+kbd { font: inherit; font-weight: 400; font-size: 11.5px; color: GrayText; margin-left: 4px; }
+#status { margin-left: auto; color: GrayText; }
+main { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 12px; }
+/* затемнение вокруг выделения не выходит за снимок */
+#wrap { position: relative; overflow: hidden; line-height: 0; outline: 1px solid color-mix(in srgb, currentColor 20%, transparent); }
+#image { max-width: calc(100vw - 24px); max-height: calc(100vh - 80px); cursor: crosshair; user-select: none; touch-action: none; }
+#sel { position: absolute; pointer-events: none; border: 1px solid #fff; box-shadow: 0 0 0 1px var(--accent), 0 0 0 9999px rgba(0, 0, 0, .45); }
+[hidden] { display: none !important; }

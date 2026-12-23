@@ -27,6 +27,8 @@ function buildFirefox() {
   const m = JSON.parse(mf.data.toString('utf8'));
   m.background = { scripts: ['background.js'] };          // Firefox: фоновый скрипт вместо service worker
   delete m.minimum_chrome_version;
+  m.permissions = m.permissions.filter((p) => p !== 'desktopCapture');   // экран там выбирают через getDisplayMedia
+  delete m.commands['screenshot-screen'].global;                          // глобальных клавиш в Firefox нет
   m.browser_specific_settings = {
     gecko: {
       id: 'joker@local.invalid',

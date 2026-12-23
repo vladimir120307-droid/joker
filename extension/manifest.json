@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "Сайт видит полноэкранный режим и не узнаёт о переключении на другое окно или вкладку. Включается отдельно для каждого сайта.",
   "minimum_chrome_version": "111",
-  "permissions": ["storage", "scripting", "downloads"],
+  "permissions": ["storage", "scripting", "downloads", "clipboardWrite", "desktopCapture"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"
@@ -47,7 +47,12 @@
   "commands": {
     "screenshot": {
       "suggested_key": { "default": "Alt+Shift+S" },
-      "description": "Сделать скриншот видимой части вкладки"
+      "description": "Скриншот видимой части вкладки"
+    },
+    "screenshot-screen": {
+      "suggested_key": { "default": "Ctrl+Shift+9" },
+      "global": true,
+      "description": "Скриншот экрана или окна (работает и вне браузера)"
     },
     "toggle-fullscreen": {
       "suggested_key": { "default": "Alt+Shift+F" },

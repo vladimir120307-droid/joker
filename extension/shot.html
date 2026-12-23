@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>JOKER — снимок</title>
+<link rel="stylesheet" href="shot.css">
+</head>
+<body>
+  <header>
+    <button id="copy" type="button" disabled>Копировать <kbd>Ctrl+C</kbd></button>
+    <button id="save" type="button" disabled>Сохранить <kbd>Ctrl+S</kbd></button>
+    <button id="screen" type="button">Экран или окно</button>
+    <span id="status" role="status"></span>
+  </header>
+  <main id="stage" hidden>
+    <div id="wrap">
+      <canvas id="image"></canvas>
+      <div id="sel" hidden></div>
+    </div>
+  </main>
+  <script src="shot.js"></script>
+</body>
+</html>

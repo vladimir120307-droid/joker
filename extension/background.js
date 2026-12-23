@@ -89,12 +89,25 @@ async function setMode({ feature, mode, host, tabId }) {
   return getState(host);
 }
 
-// ---------- скриншот ----------
-// Снимает сам браузер, поэтому страница об этом не узнаёт: на ней не происходит никаких событий.
-// Видимая часть вкладки сохраняется в «Загрузки/JOKER».
-async function screenshot(windowId) {
+// ---------- скриншоты ----------
+// Вкладку снимает сам браузер, экран и окна — система, поэтому страница об этом не узнаёт: событий на ней нет.
+// «После снимка» выбирается в popup: editor — окно с выделением области, clipboard — сразу в буфер, file — сразу в файл.
+const shots = new Map();                     // снимки, которые ждут, пока их заберёт окно снимка
+
+async function getAfter() {
+  const { after } = await api.storage.local.get('after');
+  return ['editor', 'clipboard', 'file'].includes(after) ? after : 'editor';
+}
+
+async function openShot(params) {
+  const url = api.runtime.getURL('shot.html?' + new URLSearchParams(params));
+  if (api.windows) await api.windows.create({ url, type: 'popup', width: 1100, height: 760, focused: true });
+  else await api.tabs.create({ url });
+}
+
+// сохранить картинку (data:-адрес) в «Загрузки/JOKER»
+async function saveImage(image) {
   if (!api.downloads) throw new Error('этот браузер не даёт расширениям сохранять файлы');
-  const image = await api.tabs.captureVisibleTab(windowId, { format: 'png' });
   const now = new Date();
   const two = (n) => String(n).padStart(2, '0');
   const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}_${two(now.getHours())}-${two(now.getMinutes())}-${two(now.getSeconds())}`;
@@ -109,10 +122,36 @@ async function screenshot(windowId) {
   return { saved: filename };
 }
 
+// видимая часть вкладки
+async function shootTab(windowId, fromPopup) {
+  const image = await api.tabs.captureVisibleTab(windowId, { format: 'png' });
+  const after = await getAfter();
+  if (after === 'file') return saveImage(image);
+  if (after === 'clipboard' && fromPopup) return { copy: image };      // popup сам в фокусе — он и скопирует
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  shots.set(id, image);
+  setTimeout(() => shots.delete(id), 60000);
+  await openShot({ id, after });
+  return { opened: true };
+}
+
+// весь экран или любое окно, в том числе не браузера: что снимать, спрашивает само окно снимка
+async function shootScreen() {
+  await openShot({ source: 'screen', after: await getAfter() });
+  return { opened: true };
+}
+
 async function handleMessage(msg) {
   if (msg && msg.type === 'get') return getState(msg.host);
   if (msg && msg.type === 'set') return setMode(msg);
-  if (msg && msg.type === 'shot') return screenshot(msg.windowId);
+  if (msg && msg.type === 'shot') return shootTab(msg.windowId, !!msg.popup);
+  if (msg && msg.type === 'shot-screen') return shootScreen();
+  if (msg && msg.type === 'save') return saveImage(msg.image);
+  if (msg && msg.type === 'shot-data') {
+    const image = shots.get(msg.id);
+    shots.delete(msg.id);
+    return { image: image || null };
+  }
   throw new Error('unknown message');
 }
 
@@ -129,12 +168,15 @@ async function flashBadge(tabId, text) {
   } catch (_) {}
 }
 
-// Горячие клавиши: режимы текущей вкладки (без запоминания для сайта) и скриншот
+// Горячие клавиши: режимы текущей вкладки (без запоминания для сайта) и скриншоты
 api.commands.onCommand.addListener(async (cmd) => {
+  if (cmd === 'screenshot-screen') { await shootScreen(); return; }   // глобальная: браузер может быть не в фокусе
   const [tab] = await api.tabs.query({ active: true, currentWindow: true });
   if (!tab) return;
   if (cmd === 'screenshot') {
-    await screenshot(tab.windowId).then(() => flashBadge(tab.id, 'OK'), () => flashBadge(tab.id, '!'));
+    try {
+      if ((await shootTab(tab.windowId, false)).saved) await flashBadge(tab.id, 'OK');
+    } catch (_) { await flashBadge(tab.id, '!'); }
     return;
   }
   const feature = cmd === 'toggle-fullscreen' ? 'fullscreen' : cmd === 'toggle-focus' ? 'focus' : null;

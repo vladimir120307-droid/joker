@@ -58,8 +58,29 @@ const framesState = (sw, tabId) => sw.evaluate(async (id) => {
   return { top: r.find((x) => x.result.top)?.result.s ?? null, frame: r.find((x) => !x.result.top)?.result.s ?? null };
 }, tabId);
 
+// В окнах расширения настоящий буфер обмена и экран не трогаются: это буфер и экран того, кто запускает тест.
+// Вместо буфера запоминается, что в него положили бы; вместо экрана — нарисованная картинка 1280×720.
+const stubDevices = (context) => context.addInitScript(() => {
+  if (location.protocol !== 'chrome-extension:') return;
+  navigator.clipboard.write = async (items) => {
+    const blob = await items[0].getType('image/png');
+    const picture = await createImageBitmap(blob);
+    await chrome.storage.local.set({ __clip: { type: blob.type, w: picture.width, h: picture.height } });
+  };
+  if (chrome.desktopCapture) chrome.desktopCapture.chooseDesktopMedia = (sources, done) => done(window.__cancel ? '' : 'экран-для-теста');
+  navigator.mediaDevices.getUserMedia = async () => {
+    const screen = document.createElement('canvas');
+    screen.width = 1280; screen.height = 720;
+    const g = screen.getContext('2d');
+    let n = 0;
+    setInterval(() => { g.fillStyle = n++ % 2 ? '#c03' : '#c04'; g.fillRect(0, 0, 1280, 720); }, 50);
+    return screen.captureStream(10);
+  };
+});
+
 let ctx = await launch();
 try {
+  await stubDevices(ctx);
   const sw = await getSW(ctx);
   const extId = new URL(sw.url()).host;
   log('расширение загружено, id=' + extId);
@@ -165,31 +186,97 @@ try {
 
   // ---------- 5. popup ----------
   const popup = await ctx.newPage();
-  await popup.setViewportSize({ width: 360, height: 340 });
+  await popup.setViewportSize({ width: 360, height: 520 });
   await popup.goto(`chrome-extension://${extId}/popup.html?tab=${tabId}`); await sleep(600);
   check('popup: показывает текущий режим из настроек', (await popup.inputValue('#fullscreen')) === 'site' && (await popup.inputValue('#focus')) === 'off');
   check('popup: показывает домен', (await popup.textContent('#host')) === host);
   await popup.selectOption('#focus', 'site'); await sleep(600);
   st = await framesState(sw, tabId);
   check('popup: переключатель сразу меняет вкладку', st.top.focus && st.top.fullscreen, st);
-  await popup.click('#shot'); await sleep(1500);
+  check('popup: по умолчанию после снимка предлагается выбрать область', (await popup.inputValue('#after')) === 'editor');
+  await popup.selectOption('#after', 'file'); await popup.click('#shot'); await sleep(1500);
   const status = await popup.textContent('#status');
-  check('popup: кнопка «Скриншот» сообщает, куда сохранено', /JOKER\/joker-[\d_-]+\.png/.test(status), status);
+  check('popup: «сразу в файл» сохраняет и сообщает куда', /JOKER\/joker-[\d_-]+\.png/.test(status), status);
   await popup.screenshot({ path: path.join(OUT, 'popup.png') });
+  await sw.evaluate(() => chrome.storage.local.remove('__clip'));
+  await popup.selectOption('#after', 'clipboard'); await popup.click('#shot'); await sleep(1500);
+  const popupClip = await sw.evaluate(async () => (await chrome.storage.local.get('__clip')).__clip || null);
+  check('popup: «сразу в буфер» кладёт PNG в буфер', popupClip && popupClip.type === 'image/png' && popupClip.w > 100 && /Скопировано/.test(await popup.textContent('#status')), popupClip);
   await popup.close();
 
-  // ---------- 6. скриншот вкладки ----------
-  await page.bringToFront(); await sleep(300); await reset();
-  const shot = await sw.evaluate(async (id) => {
-    const tab = await chrome.tabs.get(id);
-    const res = await handleMessage({ type: 'shot', windowId: tab.windowId });
-    await new Promise((ok) => setTimeout(ok, 800));
-    const [item] = await chrome.downloads.search({ orderBy: ['-startTime'], limit: 1 });
-    return { saved: res.saved, state: item && item.state, bytes: item && item.fileSize, mime: item && item.mime };
-  }, tabId);
-  check('скриншот: PNG вкладки сохранён в загрузки', /^JOKER\/joker-/.test(shot.saved) && shot.state === 'complete' && shot.bytes > 1000 && shot.mime === 'image/png', shot);
+  // ---------- 6. скриншоты ----------
+  await page.bringToFront(); await sleep(300); await realFocus(page); await reset();
+  const setAfter = (after) => sw.evaluate((a) => chrome.storage.local.set({ after: a }), after);
+  const clip = () => sw.evaluate(async () => (await chrome.storage.local.get('__clip')).__clip || null);
+  const clearClip = () => sw.evaluate(() => chrome.storage.local.remove('__clip'));
+  const shootTab = () => sw.evaluate(async (id) => handleMessage({ type: 'shot', windowId: (await chrome.tabs.get(id)).windowId }), tabId);
+  const lastDownload = () => sw.evaluate(async () => { const [d] = await chrome.downloads.search({ orderBy: ['-startTime'], limit: 1 }); return d && { state: d.state, file: d.filename }; });
+  const pngSize = (file) => { const b = fs.readFileSync(file); return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) }; };
+  const tabSize = await sw.evaluate(async (id) => { const t = await chrome.tabs.get(id); return { w: t.width, h: t.height }; }, tabId);
+  const sameSize = (a, b) => !!a && !!b && a.w === b.w && a.h === b.h;
+  const openedWindow = async (action) => {
+    const [win] = await Promise.all([ctx.waitForEvent('page', { timeout: 10000 }), action()]);
+    await win.waitForLoadState();
+    return win;
+  };
+  const canvasSize = (win) => win.evaluate(() => ({ w: document.getElementById('image').width, h: document.getElementById('image').height }));
+  const ready = (win) => win.waitForSelector('#copy:not([disabled])', { timeout: 10000 });
+
+  await setAfter('editor');
+  const editor = await openedWindow(shootTab);
+  await ready(editor); await sleep(300);
+  check('снимок вкладки открывается в окне расширения целиком', sameSize(await canvasSize(editor), tabSize), { canvas: await canvasSize(editor), tabSize });
+
+  const box = await editor.locator('#image').boundingBox();
+  await editor.mouse.move(box.x + 20, box.y + 20); await editor.mouse.down();
+  await editor.mouse.move(box.x + 220, box.y + 140, { steps: 5 }); await editor.mouse.up();
+  const chosen = await editor.textContent('#status');
+  const [, cw, ch] = /Выделено (\d+)×(\d+)/.exec(chosen) || [];
+  const area = { w: Number(cw), h: Number(ch) };
+  const scale = tabSize.w / box.width;
+  check('выделение мышью задаёт область в пикселях снимка', Math.abs(area.w - 200 * scale) <= 2 && Math.abs(area.h - 120 * scale) <= 2, { chosen, scale });
+  await editor.screenshot({ path: path.join(OUT, 'shot-selection.png') });
+
+  await clearClip(); await editor.click('#copy'); await sleep(800);
+  check('«Копировать» кладёт в буфер только выделенную область', sameSize(await clip(), area) && (await clip()).type === 'image/png', await clip());
+  await clearClip(); await editor.keyboard.press('Control+C'); await sleep(800);
+  check('Ctrl+C делает то же самое', sameSize(await clip(), area), await clip());
+  await editor.click('#save'); await sleep(1500);
+  const saved = await lastDownload();
+  check('«Сохранить» пишет в файл только выделенную область', saved.state === 'complete' && sameSize(pngSize(saved.file), area), { saved, area });
+  await editor.keyboard.press('Escape');
+  check('Esc снимает выделение', await editor.evaluate(() => document.getElementById('sel').hidden));
+  await clearClip(); await editor.click('#copy'); await sleep(800);
+  check('без выделения копируется весь снимок', sameSize(await clip(), tabSize), await clip());
+  await Promise.all([editor.waitForEvent('close', { timeout: 5000 }), editor.keyboard.press('Escape').catch(() => {})]);
+  check('второй Esc закрывает окно', editor.isClosed());
+
+  await setAfter('clipboard'); await clearClip();
+  const auto = await openedWindow(shootTab);                       // как по горячей клавише: popup не открыт
+  await auto.waitForEvent('close', { timeout: 10000 });
+  check('«сразу в буфер» по горячей клавише: копирует и окно само закрывается', sameSize(await clip(), tabSize), await clip());
+
+  await setAfter('file');
+  const direct = await shootTab(); await sleep(1000);
+  const file = await lastDownload();
+  check('«сразу в файл»: PNG вкладки в загрузках без лишних окон', /^JOKER\/joker-/.test(direct.saved) && file.state === 'complete' && sameSize(pngSize(file.file), tabSize), { direct, file });
   const seen = await page.evaluate('({...__n})');
-  check('скриншот: страница ничего не заметила (ни одного события)', quiet(seen) && seen.fs === 0, seen);
+  check('скриншоты: страница ничего не заметила (ни одного события)', quiet(seen) && seen.fs === 0, seen);
+
+  await setAfter('editor');
+  const screenShot = await openedWindow(() => sw.evaluate(() => handleMessage({ type: 'shot-screen' })));
+  await ready(screenShot); await sleep(500);
+  const state = await screenShot.evaluate(async () => (await chrome.windows.getCurrent()).state);
+  check('экран или окно: снимок всего выбранного попадает в окно расширения, окно возвращается на место',
+    sameSize(await canvasSize(screenShot), { w: 1280, h: 720 }) && state === 'normal', { canvas: await canvasSize(screenShot), state });
+  await clearClip(); await screenShot.click('#copy'); await sleep(800);
+  check('снимок экрана копируется в буфер', sameSize(await clip(), { w: 1280, h: 720 }), await clip());
+  await screenShot.evaluate(() => { window.__cancel = true; });
+  await screenShot.click('#screen'); await sleep(500);
+  check('отмена выбора экрана ничего не ломает', (await screenShot.textContent('#status')) === 'Снимок отменён' && (await screenShot.isEnabled('#copy')));
+  await screenShot.close();
+  const commands = await sw.evaluate(async () => (await chrome.commands.getAll()).map((c) => `${c.name}:${c.shortcut}`));
+  check('горячие клавиши назначены, снимок экрана — глобальной', commands.includes('screenshot:Alt+Shift+S') && commands.includes('screenshot-screen:Ctrl+Shift+9'), commands);
 
   // ---------- 7. сохранение после перезапуска браузера ----------
   await ctx.close();

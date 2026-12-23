@@ -35,9 +35,19 @@
     </select>
   </label>
 
-  <button id="shot" type="button">Скриншот вкладки <small>Alt+Shift+S</small></button>
+  <section id="shots">
+    <button id="shot" type="button">Скриншот вкладки <small>Alt+Shift+S</small></button>
+    <button id="shot-screen" type="button">Экран или окно <small>Ctrl+Shift+9</small></button>
+    <label class="after">После снимка
+      <select id="after">
+        <option value="editor">выбрать область</option>
+        <option value="clipboard">сразу в буфер</option>
+        <option value="file">сразу в файл</option>
+      </select>
+    </label>
+  </section>
 
-  <footer id="status">Применяется сразу, без перезагрузки страницы.<br>Горячие клавиши: Alt+Shift+F и Alt+Shift+H.</footer>
+  <footer id="status">Применяется сразу, без перезагрузки страницы.<br>Режимы: Alt+Shift+F и Alt+Shift+H.</footer>
   <script src="popup.js"></script>
 </body>
 </html>
