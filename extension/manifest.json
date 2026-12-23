@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "JOKER",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Сайт видит полноэкранный режим и не узнаёт о переключении на другое окно или вкладку. Включается отдельно для каждого сайта.",
   "minimum_chrome_version": "111",
   "permissions": ["storage", "scripting", "downloads", "clipboardWrite", "desktopCapture"],

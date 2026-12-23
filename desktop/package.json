@@ -1,7 +1,7 @@
 {
   "name": "joker",
   "productName": "JOKER",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Лёгкий приватный браузер на Chromium",
   "author": "JOKER",
   "main": "main.js",
