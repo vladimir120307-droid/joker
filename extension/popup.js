@@ -14,13 +14,21 @@ const FEATURES = ['fullscreen', 'focus'];
     if (/^https?:$/.test(u.protocol)) host = u.hostname.replace(/^www\./, '');
   } catch (_) {}
 
+  if (!api.downloads) $('shot').hidden = true;                    // Firefox для Android не даёт сохранять файлы
+
   if (!host) {
     $('host').textContent = '';
     $('status').textContent = 'На этой странице расширение не работает (служебная страница браузера).';
     for (const f of FEATURES) $(f).disabled = true;
+    $('shot').disabled = true;
     return;
   }
   $('host').textContent = host;
+
+  $('shot').addEventListener('click', async () => {
+    const r = await api.runtime.sendMessage({ type: 'shot', windowId: tab.windowId });
+    $('status').textContent = r && r.saved ? 'Сохранено в «Загрузки»: ' + r.saved : 'Не получилось: ' + (r && r.error);
+  });
 
   const paint = (modes) => {
     for (const f of FEATURES) {

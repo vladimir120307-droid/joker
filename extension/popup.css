@@ -11,4 +11,10 @@ select { font: inherit; padding: 5px 8px; border-radius: 8px; border: 1px solid 
 select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 select:disabled { opacity: .45; }
 .on select { border-color: var(--accent); }
-footer { margin-top: 4px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); color: var(--dim); font-size: 11.5px; }
+#shot { display: flex; align-items: baseline; justify-content: space-between; width: 100%; margin-top: 6px; padding: 8px 12px; font: inherit; font-weight: 600; border-radius: 8px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); background: Field; color: FieldText; cursor: pointer; }
+#shot:hover { border-color: var(--accent); }
+#shot:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#shot small { color: var(--dim); font-weight: 400; font-size: 11.5px; }
+#shot:disabled { opacity: .45; cursor: default; }
+#shot[hidden] { display: none; }
+footer { margin-top: 10px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); color: var(--dim); font-size: 11.5px; }

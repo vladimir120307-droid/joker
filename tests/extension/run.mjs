@@ -1,7 +1,7 @@
 // Проверка расширения в настоящем Chromium (Playwright).
 //   cd tests/extension && npm install && npm run install-browser && npm test
 // Загружает extension/ как распакованное расширение и проверяет: подмену, живое включение, включение с первого
-// скрипта после перезагрузки, настоящий уход со вкладки, сохранение настроек после перезапуска и popup.
+// скрипта после перезагрузки, настоящий уход со вкладки, скриншот, сохранение настроек после перезапуска и popup.
 // Заметность расширения для сайта проверяет соседний stealth.mjs.
 // По умолчанию Chromium работает без окна («новый headless»); HEADED=1 — запустить с видимым окном.
 import { chromium } from 'playwright-core';
@@ -172,10 +172,26 @@ try {
   await popup.selectOption('#focus', 'site'); await sleep(600);
   st = await framesState(sw, tabId);
   check('popup: переключатель сразу меняет вкладку', st.top.focus && st.top.fullscreen, st);
+  await popup.click('#shot'); await sleep(1500);
+  const status = await popup.textContent('#status');
+  check('popup: кнопка «Скриншот» сообщает, куда сохранено', /JOKER\/joker-[\d_-]+\.png/.test(status), status);
   await popup.screenshot({ path: path.join(OUT, 'popup.png') });
   await popup.close();
 
-  // ---------- 6. сохранение после перезапуска браузера ----------
+  // ---------- 6. скриншот вкладки ----------
+  await page.bringToFront(); await sleep(300); await reset();
+  const shot = await sw.evaluate(async (id) => {
+    const tab = await chrome.tabs.get(id);
+    const res = await handleMessage({ type: 'shot', windowId: tab.windowId });
+    await new Promise((ok) => setTimeout(ok, 800));
+    const [item] = await chrome.downloads.search({ orderBy: ['-startTime'], limit: 1 });
+    return { saved: res.saved, state: item && item.state, bytes: item && item.fileSize, mime: item && item.mime };
+  }, tabId);
+  check('скриншот: PNG вкладки сохранён в загрузки', /^JOKER\/joker-/.test(shot.saved) && shot.state === 'complete' && shot.bytes > 1000 && shot.mime === 'image/png', shot);
+  const seen = await page.evaluate('({...__n})');
+  check('скриншот: страница ничего не заметила (ни одного события)', quiet(seen) && seen.fs === 0, seen);
+
+  // ---------- 7. сохранение после перезапуска браузера ----------
   await ctx.close();
   ctx = await launch();
   const sw2 = await getSW(ctx);

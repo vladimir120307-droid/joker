@@ -1,5 +1,5 @@
 'use strict';
-// Хранит настройки по сайтам и регистрирует flag-*.js, чтобы режим включался ДО скриптов сайта.
+// Хранит настройки по сайтам, регистрирует flag-*.js (чтобы режим включался ДО скриптов сайта) и делает скриншоты.
 const api = globalThis.browser ?? globalThis.chrome;
 const IS_FIREFOX = typeof globalThis.browser !== 'undefined' && !!globalThis.browser.runtime.getBrowserInfo;
 const FEATURES = ['focus', 'fullscreen'];
@@ -89,9 +89,30 @@ async function setMode({ feature, mode, host, tabId }) {
   return getState(host);
 }
 
+// ---------- скриншот ----------
+// Снимает сам браузер, поэтому страница об этом не узнаёт: на ней не происходит никаких событий.
+// Видимая часть вкладки сохраняется в «Загрузки/JOKER».
+async function screenshot(windowId) {
+  if (!api.downloads) throw new Error('этот браузер не даёт расширениям сохранять файлы');
+  const image = await api.tabs.captureVisibleTab(windowId, { format: 'png' });
+  const now = new Date();
+  const two = (n) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}_${two(now.getHours())}-${two(now.getMinutes())}-${two(now.getSeconds())}`;
+  const filename = `JOKER/joker-${stamp}.png`;
+  // Firefox не скачивает data:-адреса, а в service worker Chrome нет createObjectURL
+  let url = image;
+  if (typeof URL.createObjectURL === 'function') {
+    url = URL.createObjectURL(await (await fetch(image)).blob());
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  await api.downloads.download({ url, filename, conflictAction: 'uniquify', saveAs: false });
+  return { saved: filename };
+}
+
 async function handleMessage(msg) {
   if (msg && msg.type === 'get') return getState(msg.host);
   if (msg && msg.type === 'set') return setMode(msg);
+  if (msg && msg.type === 'shot') return screenshot(msg.windowId);
   throw new Error('unknown message');
 }
 
@@ -100,10 +121,22 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   return true;
 });
 
-// Горячие клавиши: переключают режим на текущей вкладке (без запоминания для сайта)
+// короткий значок на кнопке расширения после скриншота по горячей клавише
+async function flashBadge(tabId, text) {
+  try {
+    await api.action.setBadgeText({ tabId, text });
+    setTimeout(() => showBadge(tabId), 1500);
+  } catch (_) {}
+}
+
+// Горячие клавиши: режимы текущей вкладки (без запоминания для сайта) и скриншот
 api.commands.onCommand.addListener(async (cmd) => {
   const [tab] = await api.tabs.query({ active: true, currentWindow: true });
   if (!tab) return;
+  if (cmd === 'screenshot') {
+    await screenshot(tab.windowId).then(() => flashBadge(tab.id, 'OK'), () => flashBadge(tab.id, '!'));
+    return;
+  }
   const feature = cmd === 'toggle-fullscreen' ? 'fullscreen' : cmd === 'toggle-focus' ? 'focus' : null;
   if (!feature) return;
   let state;
